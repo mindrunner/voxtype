@@ -382,6 +382,21 @@ pub fn load_config(path: Option<&Path>) -> Result<Config, VoxtypeError> {
     if let Ok(path) = std::env::var("VOXTYPE_MEETING_ANNOUNCEMENT_FILE") {
         config.meeting.announcement_file = Some(path).filter(|p| !p.trim().is_empty());
     }
+    if let Ok(val) = std::env::var("VOXTYPE_MEETING_MUTE_WHILE_DICTATING") {
+        config.meeting.audio.mute_while_dictating = parse_bool_env(&val);
+    }
+    if let Ok(val) = std::env::var("VOXTYPE_MEETING_DICTATION_MUTE_TAIL_MS") {
+        match val.trim().parse::<u32>() {
+            Ok(ms) if ms <= crate::meeting::dictation_mute::MAX_TAIL_MS => {
+                config.meeting.audio.dictation_mute_tail_ms = ms
+            }
+            _ => tracing::warn!(
+                "Ignoring VOXTYPE_MEETING_DICTATION_MUTE_TAIL_MS: {:?} is not a whole number from 0 to {}",
+                val,
+                crate::meeting::dictation_mute::MAX_TAIL_MS
+            ),
+        }
+    }
     if let Ok(val) = std::env::var("VOXTYPE_LARD_DISFLUENCY") {
         config.text.lard_disfluency = parse_bool_env(&val);
     }

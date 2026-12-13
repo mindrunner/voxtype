@@ -1362,6 +1362,8 @@ pub struct Daemon {
     // Chunk buffers for meeting mode (separate mic and loopback)
     meeting_mic_buffer: Vec<f32>,
     meeting_loopback_buffer: Vec<f32>,
+    // Silences the meeting's mic while dictation records (and a short tail)
+    meeting_dictation_mute: meeting::dictation_mute::DictationMute,
     // Meeting event receiver
     meeting_event_rx: Option<meeting::MeetingEventReceiver>,
     // The recording announcement's progress, while it runs
@@ -1648,6 +1650,7 @@ impl Daemon {
             meeting_soundcheck: None,
             meeting_mic_buffer: Vec::new(),
             meeting_loopback_buffer: Vec::new(),
+            meeting_dictation_mute: meeting::dictation_mute::DictationMute::default(),
             meeting_event_rx: None,
             meeting_announce_rx: None,
             meeting_announce_task: None,
@@ -4392,6 +4395,10 @@ impl Daemon {
                         self.meeting_daemon = Some(daemon);
                         self.meeting_mic_buffer.clear();
                         self.meeting_loopback_buffer.clear();
+                        self.meeting_dictation_mute =
+                            meeting::dictation_mute::DictationMute::from_config(
+                                &self.config.meeting.audio,
+                            );
                         self.meeting_error_notified = false;
                         // One a crashed daemon left behind is not this meeting's.
                         meeting::silent_track::write_status(&Config::runtime_dir(), &[]);
@@ -4665,8 +4672,7 @@ impl Daemon {
             if let Some(mut capture) = self.meeting_audio_capture.take() {
                 match capture.stop().await {
                     Ok(dual_samples) => {
-                        self.meeting_mic_buffer.extend(dual_samples.mic);
-                        self.meeting_loopback_buffer.extend(dual_samples.loopback);
+                        self.buffer_meeting_samples(dual_samples, Instant::now());
                     }
                     Err(e) => {
                         tracing::warn!("Failed to stop meeting audio cleanly: {}", e);
@@ -5245,6 +5251,16 @@ impl Daemon {
     /// meeting started: it is not hearing the mic, and every line of yours
     /// would be lost. Record the mic directly instead, with GTCRN, as a
     /// meeting does when the canceller cannot start.
+    /// Add captured meeting audio to the chunk buffers, with the microphone
+    /// silenced while dictation records (and its tail). The loopback is kept
+    /// as captured.
+    fn buffer_meeting_samples(&mut self, samples: audio::DualSamples, now: Instant) {
+        let audio::DualSamples { mut mic, loopback } = samples;
+        self.meeting_dictation_mute.apply(&mut mic, now);
+        self.meeting_mic_buffer.extend(mic);
+        self.meeting_loopback_buffer.extend(loopback);
+    }
+
     async fn leave_silent_echo_canceller(&mut self) {
         let rms = self
             .meeting_aec_liveness
@@ -5264,8 +5280,7 @@ impl Daemon {
         else {
             return;
         };
-        self.meeting_mic_buffer.extend(rest.mic);
-        self.meeting_loopback_buffer.extend(rest.loopback);
+        self.buffer_meeting_samples(rest, Instant::now());
         let (used, echo_notice) =
             self.meeting_echo_path_in_use(audio::echo_cancel::EchoPath::Gtcrn);
         if let Some(notice) = echo_notice {
@@ -7977,12 +7992,27 @@ impl Daemon {
                     // Get samples from dual audio capture
                     if let Some(ref mut capture) = self.meeting_audio_capture {
                         let dual_samples = capture.get_samples().await;
+                        let mic_meter = capture.meters().mic;
+                        // The echo canceller's liveness check needs the real
+                        // mic, so it reads the samples before dictation can
+                        // silence them.
                         let liveness = self
                             .meeting_aec_liveness
                             .as_mut()
                             .map(|check| check.feed(&dual_samples.mic));
-                        self.meeting_mic_buffer.extend(dual_samples.mic);
-                        self.meeting_loopback_buffer.extend(dual_samples.loopback);
+                        let now = Instant::now();
+                        match self.meeting_dictation_mute.observe(state.is_recording(), now) {
+                            Some(meeting::dictation_mute::Change::Muted) => tracing::info!(
+                                "Dictation is recording: the meeting hears silence on the microphone"
+                            ),
+                            Some(meeting::dictation_mute::Change::Unmuted) => tracing::info!(
+                                "Dictation done: the meeting hears the microphone again"
+                            ),
+                            None => {}
+                        }
+                        // The level meter shows what the meeting records.
+                        mic_meter.set_muted(self.meeting_dictation_mute.muted(now));
+                        self.buffer_meeting_samples(dual_samples, now);
                         match liveness {
                             Some(audio::echo_cancel::Liveness::Alive) => {
                                 self.meeting_aec_liveness = None;
@@ -8342,6 +8372,74 @@ while True:
         daemon.preload_at_startup(&mut manager, true).await;
         assert!(daemon.model_failed_at_startup);
         assert!(daemon.transcriber_preloaded.is_none());
+    }
+
+    /// Dictation into another app while a meeting records: the meeting's
+    /// mic gets silence for the dictation and its tail, the loopback is
+    /// kept, and both tracks keep their length.
+    #[tokio::test]
+    async fn dictation_silences_the_meeting_mic_but_not_the_loopback() {
+        let mut config = crate::config::Config::default();
+        config.whisper.on_demand_loading = true;
+        config.audio.feedback.enabled = false;
+        config.meeting.audio.dictation_mute_tail_ms = 300;
+        let mut daemon = super::Daemon::new(config.clone(), None);
+        daemon.meeting_dictation_mute =
+            crate::meeting::dictation_mute::DictationMute::from_config(&config.meeting.audio);
+        let samples = || crate::audio::DualSamples {
+            mic: vec![0.5; 800],
+            loopback: vec![0.25; 800],
+        };
+        let t0 = std::time::Instant::now();
+
+        daemon.meeting_dictation_mute.observe(false, t0);
+        daemon.buffer_meeting_samples(samples(), t0);
+        assert!(daemon.meeting_mic_buffer.iter().all(|&s| s == 0.5));
+
+        // Dictation records, then stops; the tail still silences the mic.
+        daemon
+            .meeting_dictation_mute
+            .observe(true, t0 + std::time::Duration::from_millis(50));
+        daemon.buffer_meeting_samples(samples(), t0 + std::time::Duration::from_millis(50));
+        daemon
+            .meeting_dictation_mute
+            .observe(false, t0 + std::time::Duration::from_millis(100));
+        daemon.buffer_meeting_samples(samples(), t0 + std::time::Duration::from_millis(150));
+        assert!(daemon.meeting_mic_buffer[800..2400]
+            .iter()
+            .all(|&s| s == 0.0));
+
+        // After the tail the mic is back.
+        let back = t0 + std::time::Duration::from_millis(400);
+        daemon.meeting_dictation_mute.observe(false, back);
+        daemon.buffer_meeting_samples(samples(), back);
+        assert!(daemon.meeting_mic_buffer[2400..].iter().all(|&s| s == 0.5));
+
+        assert_eq!(daemon.meeting_mic_buffer.len(), 3200);
+        assert_eq!(daemon.meeting_loopback_buffer.len(), 3200);
+        assert!(daemon.meeting_loopback_buffer.iter().all(|&s| s == 0.25));
+    }
+
+    /// With `mute_while_dictating = false` the meeting keeps the mic.
+    #[tokio::test]
+    async fn dictation_leaves_the_meeting_mic_alone_when_turned_off() {
+        let mut config = crate::config::Config::default();
+        config.whisper.on_demand_loading = true;
+        config.audio.feedback.enabled = false;
+        config.meeting.audio.mute_while_dictating = false;
+        let mut daemon = super::Daemon::new(config.clone(), None);
+        daemon.meeting_dictation_mute =
+            crate::meeting::dictation_mute::DictationMute::from_config(&config.meeting.audio);
+        let now = std::time::Instant::now();
+        daemon.meeting_dictation_mute.observe(true, now);
+        daemon.buffer_meeting_samples(
+            crate::audio::DualSamples {
+                mic: vec![0.5; 800],
+                loopback: vec![0.25; 800],
+            },
+            now,
+        );
+        assert!(daemon.meeting_mic_buffer.iter().all(|&s| s == 0.5));
     }
 
     #[tokio::test]

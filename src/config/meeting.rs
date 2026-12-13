@@ -224,6 +224,20 @@ pub struct MeetingAudioConfig {
     /// check looks at.
     #[serde(default = "default_echo_fuzzy_max_words")]
     pub echo_fuzzy_max_words: u32,
+
+    /// Keep dictation out of the meeting: while dictation records (push to
+    /// talk, toggle or `voxtype record`), the meeting's microphone samples
+    /// are replaced with silence, so what you dictate into another app does
+    /// not also become your lines in the transcript. The loopback is not
+    /// touched.
+    #[serde(default = "default_true")]
+    pub mute_while_dictating: bool,
+
+    /// How long the meeting's microphone stays silenced after dictation
+    /// stops, in milliseconds, for the words still in the capture buffers
+    /// when the key is released. At most 5000.
+    #[serde(default = "default_dictation_mute_tail_ms")]
+    pub dictation_mute_tail_ms: u32,
 }
 
 fn default_announcement_voice() -> String {
@@ -236,6 +250,10 @@ fn default_announcement_volume() -> f32 {
 
 fn default_echo_fuzzy_max_words() -> u32 {
     4
+}
+
+fn default_dictation_mute_tail_ms() -> u32 {
+    crate::meeting::dictation_mute::DEFAULT_TAIL_MS
 }
 
 fn default_meeting_view() -> String {
@@ -271,6 +289,8 @@ impl Default for MeetingAudioConfig {
             vad_threshold: default_meeting_vad_threshold(),
             echo_guard: true,
             echo_fuzzy_max_words: default_echo_fuzzy_max_words(),
+            mute_while_dictating: true,
+            dictation_mute_tail_ms: default_dictation_mute_tail_ms(),
         }
     }
 }
@@ -802,6 +822,8 @@ mod tests {
         assert_eq!(config.vad_threshold, 0.01);
         assert!(config.echo_guard);
         assert_eq!(config.echo_fuzzy_max_words, 4);
+        assert!(config.mute_while_dictating);
+        assert_eq!(config.dictation_mute_tail_ms, 500);
     }
 
     #[test]
@@ -819,6 +841,20 @@ mod tests {
         let config: Config = toml::from_str("[meeting.audio]\necho_fuzzy = false\n").unwrap();
         assert!(!config.meeting.audio.echo_guard);
         assert_eq!(rules.fuzzy_max_words, 12, "clamped to the schema's range");
+    }
+
+    #[test]
+    fn test_mute_while_dictating_defaults_on_for_old_configs_and_can_be_set() {
+        let config: Config = toml::from_str("[meeting.audio]\necho_cancel = \"auto\"\n").unwrap();
+        assert!(config.meeting.audio.mute_while_dictating);
+        assert_eq!(config.meeting.audio.dictation_mute_tail_ms, 500);
+
+        let config: Config = toml::from_str(
+            "[meeting.audio]\nmute_while_dictating = false\ndictation_mute_tail_ms = 1200\n",
+        )
+        .unwrap();
+        assert!(!config.meeting.audio.mute_while_dictating);
+        assert_eq!(config.meeting.audio.dictation_mute_tail_ms, 1200);
     }
 
     #[test]

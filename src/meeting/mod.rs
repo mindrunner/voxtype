@@ -30,6 +30,7 @@ pub mod chunk;
 pub mod data;
 pub mod detect;
 pub mod diarization;
+pub mod dictation_mute;
 pub mod echo;
 pub mod events;
 pub mod export;
