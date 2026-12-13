@@ -200,6 +200,9 @@ Item {
 
   signal pauseRequested()
   signal resumeRequested()
+  // Your microphone in the recording (`meeting mute` / `unmute`).
+  signal muteRequested()
+  signal unmuteRequested()
   signal stopRequested()
   signal startRequested(string title)
   signal renameRequested(var keys, string name)
@@ -801,6 +804,20 @@ Item {
         }
 
         Item { Layout.fillWidth: true }
+
+        // Muted by hand, the meeting records silence in place of your
+        // microphone; the daemon's state drives the label.
+        MeetingButton {
+          objectName: "muteButton"
+          theme: root.theme
+          visible: root.live
+          readonly property bool muted: root.feed !== null && root.feed.micMuted
+          text: muted ? "Unmute mic" : "Mute mic"
+          bordered: true
+          active: muted
+          enabled: root.connected && root.busy === "" && (root.status === "recording" || root.status === "paused")
+          onClicked: muted ? root.unmuteRequested() : root.muteRequested()
+        }
 
         MeetingButton {
           objectName: "pauseButton"

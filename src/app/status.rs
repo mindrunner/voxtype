@@ -27,6 +27,7 @@ fn read_meeting_status_info() -> MeetingStatusInfo {
             active: false,
             status: "idle".to_string(),
             meeting_id: None,
+            mic_muted: false,
         };
     }
 
@@ -34,6 +35,7 @@ fn read_meeting_status_info() -> MeetingStatusInfo {
         active: true,
         status: status.to_string(),
         meeting_id: lines.next().map(|s| s.trim().to_string()),
+        mic_muted: voxtype::meeting::dictation_mute::read_state(&config::Config::runtime_dir()),
     }
 }
 

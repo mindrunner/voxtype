@@ -11,10 +11,95 @@
 //! The tail covers the samples that reach the meeting after the key is
 //! released: those still in the capture and echo-cancellation buffers, and
 //! the last syllable said while letting go.
+//!
+//! The same gate also holds the manual mute (`voxtype meeting mute`, the
+//! meeting view's Mute button): you are muted in the call and do not want
+//! your microphone in the recording. A manual mute silences the microphone
+//! the same way until it is lifted, whatever dictation does and whether or
+//! not `mute_while_dictating` is on. Lifting it has no tail.
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::config::MeetingAudioConfig;
+
+/// Trigger file in the runtime dir: `voxtype meeting mute` / `unmute` write
+/// `mute`, `unmute` or `toggle` into it, and the daemon takes it.
+pub const TRIGGER: &str = "meeting_mic_mute";
+
+/// State file in the runtime dir: present while the running meeting's
+/// microphone is muted by hand. Read by `voxtype meeting status`.
+pub const STATE_FILE: &str = "meeting_mic_muted";
+
+/// What a `meeting_mic_mute` trigger asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Request {
+    Mute,
+    Unmute,
+    Toggle,
+}
+
+impl Request {
+    /// The trigger's content.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Request::Mute => "mute",
+            Request::Unmute => "unmute",
+            Request::Toggle => "toggle",
+        }
+    }
+
+    /// Read a trigger's content. Anything unknown is `None`.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text.trim() {
+            "mute" => Some(Request::Mute),
+            "unmute" => Some(Request::Unmute),
+            "toggle" => Some(Request::Toggle),
+            _ => None,
+        }
+    }
+
+    /// The manual mute after this request, from `muted`.
+    pub fn apply_to(self, muted: bool) -> bool {
+        match self {
+            Request::Mute => true,
+            Request::Unmute => false,
+            Request::Toggle => !muted,
+        }
+    }
+}
+
+/// Take a pending mute trigger from `runtime_dir`. An unreadable or unknown
+/// one is removed and ignored.
+pub fn take_trigger(runtime_dir: &Path) -> Option<Request> {
+    let file = runtime_dir.join(TRIGGER);
+    let text = std::fs::read_to_string(&file).ok()?;
+    let _ = std::fs::remove_file(&file);
+    let request = Request::parse(&text);
+    if request.is_none() {
+        tracing::warn!("Ignoring an unknown meeting mute request");
+    }
+    request
+}
+
+/// Record in `runtime_dir` whether the running meeting's microphone is
+/// muted by hand.
+pub fn write_state(runtime_dir: &Path, muted: bool) {
+    let file = runtime_dir.join(STATE_FILE);
+    if muted {
+        if let Err(e) = std::fs::write(&file, "muted\n") {
+            tracing::warn!("Failed to write {}: {}", file.display(), e);
+        }
+    } else {
+        let _ = std::fs::remove_file(&file);
+    }
+}
+
+/// Whether the running meeting's microphone is muted by hand, as the daemon
+/// last recorded it in `runtime_dir`.
+pub fn read_state(runtime_dir: &Path) -> bool {
+    runtime_dir.join(STATE_FILE).exists()
+}
 
 /// Default length of the tail after dictation stops, in milliseconds.
 pub const DEFAULT_TAIL_MS: u32 = 500;
@@ -32,7 +117,8 @@ pub enum Change {
 }
 
 /// Decides, poll by poll, whether the meeting's microphone samples are
-/// silenced because dictation is recording.
+/// silenced because dictation is recording or because the user muted the
+/// meeting's microphone by hand.
 #[derive(Debug, Clone)]
 pub struct DictationMute {
     enabled: bool,
@@ -40,8 +126,10 @@ pub struct DictationMute {
     dictating: bool,
     /// While set, the meeting stays muted until then (the tail).
     until: Option<Instant>,
-    /// Whether the last `observe` left the microphone muted.
+    /// Whether the last `observe` or `set_manual` left the microphone muted.
     was_muted: bool,
+    /// Muted by hand (`voxtype meeting mute`), until unmuted.
+    manual: bool,
 }
 
 impl DictationMute {
@@ -52,6 +140,7 @@ impl DictationMute {
             dictating: false,
             until: None,
             was_muted: false,
+            manual: false,
         }
     }
 
@@ -60,9 +149,28 @@ impl DictationMute {
     }
 
     /// Whether the meeting's microphone is silenced at `now`, given what the
-    /// last [`observe`](Self::observe) saw.
+    /// last [`observe`](Self::observe) saw and the manual mute.
     pub fn muted(&self, now: Instant) -> bool {
-        self.enabled && (self.dictating || self.until.is_some_and(|until| now < until))
+        self.manual
+            || (self.enabled && (self.dictating || self.until.is_some_and(|until| now < until)))
+    }
+
+    /// Whether the microphone is muted by hand.
+    pub fn manual(&self) -> bool {
+        self.manual
+    }
+
+    /// Mute (`true`) or unmute (`false`) the meeting's microphone by hand.
+    /// Unmuting has no tail, but dictation that is recording (or its tail)
+    /// keeps the microphone silent. Returns whether the manual mute changed.
+    ///
+    /// A later [`observe`](Self::observe) never reports this as a dictation
+    /// change: the daemon logs manual changes itself.
+    pub fn set_manual(&mut self, muted: bool, now: Instant) -> bool {
+        let changed = self.manual != muted;
+        self.manual = muted;
+        self.was_muted = self.muted(now);
+        changed
     }
 
     /// Record whether dictation is recording at `now`. Call it once per
@@ -200,6 +308,103 @@ mod tests {
         gate.observe(false, t0);
         assert!(gate.muted(t0 + ms(u64::from(MAX_TAIL_MS) - 1)));
         assert!(!gate.muted(t0 + ms(u64::from(MAX_TAIL_MS))));
+    }
+
+    #[test]
+    fn a_manual_mute_silences_the_mic_until_unmuted() {
+        let mut gate = DictationMute::new(true, 500);
+        let t0 = Instant::now();
+        assert!(gate.set_manual(true, t0));
+        assert!(gate.manual());
+        assert!(!gate.set_manual(true, t0), "muting twice is no change");
+        // No dictation change is reported for it.
+        assert_eq!(gate.observe(false, t0 + ms(50)), None);
+        let mut mic = vec![0.5; 4];
+        assert!(gate.apply(&mut mic, t0 + ms(50)));
+        assert_eq!(mic, vec![0.0; 4]);
+        assert!(gate.muted(t0 + ms(60_000)));
+
+        // Unmuting has no tail.
+        assert!(gate.set_manual(false, t0 + ms(1000)));
+        assert!(!gate.muted(t0 + ms(1000)));
+        assert_eq!(gate.observe(false, t0 + ms(1050)), None);
+        let mut mic = vec![0.5; 4];
+        assert!(!gate.apply(&mut mic, t0 + ms(1050)));
+        assert_eq!(mic, vec![0.5; 4]);
+    }
+
+    #[test]
+    fn dictation_under_a_manual_mute_changes_nothing() {
+        let mut gate = DictationMute::new(true, 500);
+        let t0 = Instant::now();
+        gate.set_manual(true, t0);
+        assert_eq!(gate.observe(true, t0 + ms(100)), None);
+        assert_eq!(gate.observe(false, t0 + ms(200)), None);
+        // The tail ends, the manual mute holds.
+        assert_eq!(gate.observe(false, t0 + ms(800)), None);
+        assert!(gate.muted(t0 + ms(800)));
+    }
+
+    #[test]
+    fn unmuting_while_dictating_keeps_the_mic_muted_through_the_tail() {
+        let mut gate = DictationMute::new(true, 500);
+        let t0 = Instant::now();
+        gate.set_manual(true, t0);
+        gate.observe(true, t0 + ms(100));
+        gate.set_manual(false, t0 + ms(200));
+        assert!(gate.muted(t0 + ms(200)), "dictation still records");
+        assert_eq!(gate.observe(false, t0 + ms(300)), None);
+        assert!(gate.muted(t0 + ms(799)));
+        assert_eq!(gate.observe(false, t0 + ms(800)), Some(Change::Unmuted));
+    }
+
+    #[test]
+    fn a_manual_mute_works_with_mute_while_dictating_off() {
+        let mut gate = DictationMute::new(false, 500);
+        let t0 = Instant::now();
+        assert!(gate.set_manual(true, t0));
+        assert_eq!(gate.observe(true, t0), None);
+        let mut mic = vec![0.5; 4];
+        assert!(gate.apply(&mut mic, t0));
+        assert_eq!(mic, vec![0.0; 4]);
+        gate.set_manual(false, t0);
+        // Dictation does not mute when turned off.
+        assert!(!gate.muted(t0));
+    }
+
+    #[test]
+    fn requests_round_trip_and_apply() {
+        for r in [Request::Mute, Request::Unmute, Request::Toggle] {
+            assert_eq!(Request::parse(r.as_str()), Some(r));
+        }
+        assert_eq!(Request::parse(" toggle\n"), Some(Request::Toggle));
+        assert_eq!(Request::parse("mute please"), None);
+        assert!(Request::Mute.apply_to(false));
+        assert!(Request::Mute.apply_to(true));
+        assert!(!Request::Unmute.apply_to(true));
+        assert!(Request::Toggle.apply_to(false));
+        assert!(!Request::Toggle.apply_to(true));
+    }
+
+    #[test]
+    fn trigger_and_state_files() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(take_trigger(dir.path()), None);
+        std::fs::write(dir.path().join(TRIGGER), "toggle").unwrap();
+        assert_eq!(take_trigger(dir.path()), Some(Request::Toggle));
+        assert!(!dir.path().join(TRIGGER).exists(), "taken");
+        std::fs::write(dir.path().join(TRIGGER), "bogus").unwrap();
+        assert_eq!(take_trigger(dir.path()), None);
+        assert!(
+            !dir.path().join(TRIGGER).exists(),
+            "an unknown one is removed"
+        );
+
+        assert!(!read_state(dir.path()));
+        write_state(dir.path(), true);
+        assert!(read_state(dir.path()));
+        write_state(dir.path(), false);
+        assert!(!read_state(dir.path()));
     }
 
     #[test]

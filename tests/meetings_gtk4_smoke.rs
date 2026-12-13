@@ -115,6 +115,11 @@ fn the_window_shows_a_live_meeting() {
                 conn,
                 r#"{{"event":"segment_deleted","meeting_id":"m1","segment_id":4}}"#
             );
+            // Muted by hand: the button offers Unmute.
+            let _ = writeln!(
+                conn,
+                r#"{{"event":"mic_mute","muted":true,"meeting_id":"m1"}}"#
+            );
             // Levels come ten times a second while recording.
             for i in 0..100 {
                 let level = serde_json::json!({"event": "levels", "meeting_id": "m1",
@@ -134,6 +139,8 @@ fn the_window_shows_a_live_meeting() {
     assert_eq!(report["state"], "● Recording", "{report}");
     assert_eq!(report["connected"], true);
     assert_eq!(report["pause_visible"], true);
+    assert_eq!(report["mute_visible"], true, "{report}");
+    assert_eq!(report["mute_label"], "Unmute mic", "{report}");
     assert_eq!(
         report["rows"],
         serde_json::json!([
@@ -218,6 +225,7 @@ fn a_past_meeting_opens_read_only_with_its_summary() {
         "chips are names, not buttons: {report}"
     );
     assert_eq!(report["pause_visible"], false, "{report}");
+    assert_eq!(report["mute_visible"], false, "{report}");
     let shown = report["summary"].as_str().unwrap();
     assert!(
         shown.starts_with("Retro\n\nDecisions\n• Keep Friday releases"),
@@ -236,5 +244,6 @@ fn without_a_daemon_the_window_lists_meetings() {
     assert_eq!(report["screen"], "list", "{report}");
     assert_eq!(report["connected"], false);
     assert_eq!(report["pause_visible"], false);
+    assert_eq!(report["mute_visible"], false);
     assert_eq!(report["list_rows"], 1, "the empty-list message: {report}");
 }

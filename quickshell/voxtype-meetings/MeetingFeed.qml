@@ -66,6 +66,10 @@ Item {
   // The daemon's `announces`: this meeting announces the recording to the
   // call, so the consent notice must not say voxtype tells nobody.
   property bool announces: false
+  // Your microphone is muted by hand in the running meeting (`meeting mute`):
+  // hello's `mic_muted`, then `mic_mute` events. Absent reads as false; it
+  // ends with the meeting.
+  property bool micMuted: false
 
   // speaker key → human name, from segments' speaker_label and from renames
   // made here. Replaced (never mutated) so bindings see each change.
@@ -527,6 +531,7 @@ Item {
     if (kind === "hello") {
       root.announcement = ev.announcement ? ev.announcement : null
       root.announces = ev.announces === true || root.announcement !== null
+      root.micMuted = ev.mic_muted === true
     }
     if (kind === "announcement") {
       root.announcement = ev
@@ -547,6 +552,8 @@ Item {
                         ev.summary ? ev.summary : null)
     } else if (kind === "segment_updated") {
       root.updateSegment(ev.segment)
+    } else if (kind === "mic_mute") {
+      if (!ev.meeting_id || String(ev.meeting_id) === root.meetingId) root.micMuted = ev.muted === true
     } else if (kind === "recoverable") {
       root.recoverable(ev.meetings && ev.meetings.length !== undefined ? ev.meetings : [])
     } else if (kind === "levels") {
@@ -582,6 +589,7 @@ Item {
       if (next === "idle") {
         root.announcement = null
         root.announces = false
+        root.micMuted = false
         // The meeting is over (the daemon's next hello is empty), but its
         // lines stay on screen to be fixed.
         if (root.active) root.endMeeting()

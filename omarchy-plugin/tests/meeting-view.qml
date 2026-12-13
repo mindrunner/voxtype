@@ -581,17 +581,30 @@ Item {
       waitFor(function() { return lines().length === 8 }, "labelled segment")
       check(lines()[7][1] === "Team", "label from the daemon: " + lines()[7][1])
 
+      // Muted in the call: your microphone out of the recording, and back.
+      check(find(view(), "muteButton").text === "Mute mic" && !find(view(), "muteButton").active, "not muted")
+      click(find(view(), "muteButton"), "Mute")
+      waitFor(function() { return feed().micMuted }, "muted")
+      check(find(view(), "muteButton").text === "Unmute mic" && find(view(), "muteButton").active, "button offers Unmute")
+      check(txt("meetingState") === "Recording", "still recording")
+      shot("mic-muted")
+
       click(find(view(), "pauseButton"), "Pause")
       waitFor(function() { return txt("meetingState") === "Paused" }, "paused: " + txt("meetingState"))
       check(find(view(), "pauseButton").text === "Resume", "button offers Resume")
       check(txt("listeningText").indexOf("Paused") === 0, "paused line: " + txt("listeningText"))
+      check(feed().micMuted && find(view(), "muteButton").enabled, "still muted, and changeable, while paused")
       shot("paused")
       click(find(view(), "pauseButton"), "Resume")
       waitFor(function() { return txt("meetingState") === "Recording" }, "resumed: " + txt("meetingState"))
+      click(find(view(), "muteButton"), "Unmute")
+      waitFor(function() { return !feed().micMuted }, "unmuted")
+      check(find(view(), "muteButton").text === "Mute mic", "button offers Mute again")
 
       click(find(view(), "stopButton"), "Stop")
       waitFor(function() { return txt("meetingState") === "Finalizing" }, "finalizing: " + txt("meetingState"), 3000)
       check(!find(view(), "pauseButton").enabled && !find(view(), "stopButton").enabled, "no controls while finalizing")
+      check(!find(view(), "muteButton").enabled, "no mute while finalizing")
       check(lines().length === 8, "transcript kept while finalizing")
       shot("finalizing")
       waitFor(function() { return txt("meetingState") === "Ended" }, "Ended after stop: " + txt("meetingState"))
@@ -648,6 +661,7 @@ Item {
       check(shown(find(view(), "reconnectNotice")), "reconnecting notice")
       check(lines().length === 4, "transcript kept while disconnected")
       check(!find(view(), "pauseButton").enabled && !find(view(), "stopButton").enabled, "no controls while disconnected")
+      check(!find(view(), "muteButton").enabled, "no mute while disconnected")
       check(!shown(find(view(), "listeningIndicator")), "no listening claim while disconnected")
       shot("reconnecting")
       // Lines the daemon produced meanwhile arrive in the next hello.

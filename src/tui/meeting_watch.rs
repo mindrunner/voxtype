@@ -2,7 +2,7 @@
 //!
 //! Draws [`crate::meeting::view::MeetingView`], fed by the daemon's
 //! `meeting.sock`, with ratatui. Every action runs the matching `voxtype
-//! meeting` command (pause, stop, label, reassign, annotate, ask) as a child
+//! meeting` command (pause, mute, stop, label, reassign, annotate, ask) as a child
 //! process, so it gets the same checks and messages as typing it, and the
 //! screen never blocks on one.
 //!
@@ -374,6 +374,26 @@ fn meeting_key(app: &mut WatchApp, key: KeyEvent) -> Action {
                     app.message = Some("No meeting is recording".into());
                     return Action::None;
                 }
+            };
+            Action::Run {
+                what: what.into(),
+                args: vec!["meeting".into(), cmd.into()],
+                reload: false,
+            }
+        }
+        KeyCode::Char('m') => {
+            if app.stored.is_some() {
+                app.message = Some("This meeting has ended".into());
+                return Action::None;
+            }
+            if !matches!(app.live.state, ViewState::Recording | ViewState::Paused) {
+                app.message = Some("No meeting is recording".into());
+                return Action::None;
+            }
+            let (what, cmd) = if app.live.mic_muted {
+                ("Unmute", "unmute")
+            } else {
+                ("Mute", "mute")
             };
             Action::Run {
                 what: what.into(),
@@ -863,6 +883,14 @@ fn draw_meeting(f: &mut Frame, app: &mut WatchApp, area: Rect, now: DateTime<Utc
     if let Some(d) = view.elapsed(now) {
         header.push(Span::raw(format!("  {}", clock(d))));
     }
+    if view.mic_muted {
+        header.push(Span::styled(
+            "  mic muted",
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
     if let Some(p) = view.progress.as_ref().filter(|p| p.running()) {
         let what = if p.operation == "import" {
             "Importing"
@@ -941,7 +969,7 @@ fn draw_meeting(f: &mut Frame, app: &mut WatchApp, area: Rect, now: DateTime<Utc
     let help = if app.stored.is_some() {
         "↑↓ select  l name speaker  r move line  n note  a ask  Esc back  q quit"
     } else {
-        "↑↓ select  End follow  p pause/resume  s stop  l name speaker  r move line  n note  a ask  Esc list  q quit"
+        "↑↓ select  End follow  p pause/resume  m mute mic  s stop  l name speaker  r move line  n note  a ask  Esc list  q quit"
     };
     let footer = match &app.message {
         Some(m) => Line::from(vec![
@@ -1563,6 +1591,36 @@ mod tests {
             handle_key(&mut app, key(KeyCode::Char('y'))),
             Action::Run { ref args, .. } if args[1] == "stop"
         ));
+    }
+
+    #[test]
+    fn m_mutes_and_unmutes_the_mic_and_the_header_says_so() {
+        let mut app = live_app(1);
+        assert_eq!(
+            handle_key(&mut app, key(KeyCode::Char('m'))),
+            Action::Run {
+                what: "Mute".into(),
+                args: vec!["meeting".into(), "mute".into()],
+                reload: false
+            }
+        );
+        assert!(!render(&mut app, 100, 8).contains("mic muted"));
+        app.on_feed(Feed::Line(
+            r#"{"event":"mic_mute","muted":true,"meeting_id":"m1"}"#.into(),
+        ));
+        assert!(render(&mut app, 100, 8).contains("mic muted"));
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('m'))),
+            Action::Run { ref args, .. } if args[1] == "unmute"
+        ));
+        // Paused, it can still be changed.
+        app.on_feed(Feed::Line(r#"{"event":"status","status":"paused"}"#.into()));
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('m'))),
+            Action::Run { ref args, .. } if args[1] == "unmute"
+        ));
+        app.on_feed(Feed::Line(r#"{"event":"status","status":"idle"}"#.into()));
+        assert_eq!(handle_key(&mut app, key(KeyCode::Char('m'))), Action::None);
     }
 
     #[test]

@@ -58,6 +58,9 @@ fake-voxtype-meeting.py (which stands in for `voxtype meeting …`):
                                    announcement event
   {"cmd": "title", "title": T, "meeting_id"?}
                                    a rename, announced as title_changed
+  {"cmd": "mic_mute", "muted": B}  your microphone muted or unmuted by hand:
+                                   kept for hello (`mic_muted`, until idle)
+                                   and broadcast as a mic_mute event
   {"cmd": "drop"}                  close every connection, keep listening
   {"cmd": "down"}                  close everything and remove the socket
   {"cmd": "up"}                    bind again
@@ -111,6 +114,7 @@ class Server:
                       "chunk_count": 0, "diarization": {"enabled": False}, "segments": []}
         self.announcement = None
         self.labels = {}
+        self.mic_muted = False
 
     def up(self):
         if self.listener:
@@ -155,6 +159,8 @@ class Server:
             ev["announces"] = True
         if self.announcement:
             ev["announcement"] = self.announcement
+        if self.mic_muted:
+            ev["mic_muted"] = True
         return ev
 
     def send(self, conn, ev):
@@ -295,6 +301,10 @@ class Server:
         elif kind == "announcement":
             self.announcement = {k: cmd[k] for k in ("state", "app", "detail", "text") if k in cmd}
             self.broadcast(dict(self.announcement, event="announcement", meeting_id=self.state["meeting_id"]))
+        elif kind == "mic_mute":
+            self.mic_muted = bool(cmd.get("muted"))
+            self.broadcast({"event": "mic_mute", "muted": self.mic_muted,
+                            "meeting_id": self.state.get("meeting_id")})
         elif kind == "notice":
             self.notice = bool(cmd.get("pending"))
             self.broadcast({"event": "status", "status": self.state["status"], "recording_notice": self.notice})

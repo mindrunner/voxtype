@@ -1183,6 +1183,8 @@ Item {
     target: windowLoader.item ? windowLoader.item.view : null
     function onPauseRequested() { root.actionError = ""; meetingCli.pause() }
     function onResumeRequested() { root.actionError = ""; meetingCli.resume() }
+    function onMuteRequested() { root.actionError = ""; meetingCli.mute() }
+    function onUnmuteRequested() { root.actionError = ""; meetingCli.unmute() }
     function onStopRequested() { root.actionError = ""; meetingCli.stop() }
     function onStartRequested(title) { root.actionError = ""; meetingCli.start(title) }
     function onRetitleRequested(title) { root.retitle(title) }

@@ -139,6 +139,10 @@ voxtype meeting status --json
 }
 ```
 
+`mic_muted` is `true` while the user's microphone is muted by hand in the
+running meeting (`voxtype meeting mute`, `meeting start --mute`): the meeting
+records silence in its place. It is `false` otherwise, and with no meeting.
+
 `echo_cancel` is the echo handling the running meeting uses: `webrtc`
 (PipeWire's WebRTC echo canceller), `gtcrn` (the speech enhancer) or `none`.
 It is `null` when no meeting is running. The meeting socket's `hello` carries
@@ -192,7 +196,9 @@ gets the meeting there too, after the dictation fields:
 
 `meeting_status` there is `idle`, `recording`, `paused` or `finalizing`,
 without the pending states. `meeting_id` is present only while a meeting is
-in progress. None of the three fields appear without `--extended`.
+in progress. `"meeting_mic_muted": true` follows it while the microphone is
+muted by hand, and is absent otherwise. None of these fields appear without
+`--extended`.
 
 ### Listing and reading meetings
 
@@ -394,6 +400,7 @@ ten a second while a meeting records.
 | `title_changed` | The meeting was retitled, by hand or from the calendar |
 | `announcement` | The recording announcement is waiting for the call, or has played |
 | `status` | The meeting's state changed, or a summary started |
+| `mic_mute` | The user's microphone was muted or unmuted by hand in the running meeting |
 | `summary_ready` | The summary at stop is saved |
 | `summary_updated` | A saved summary changed without being regenerated |
 | `playback` | `meeting play` started or stopped |
@@ -418,6 +425,11 @@ the start (absent otherwise); show the notice with the announced wording
 above while it is set, never one saying voxtype tells nobody. It also carries
 `announcement`, as in `meeting status --json`, once the announcement has
 started; it is absent otherwise.
+
+`mic_muted` is `true` while the user's microphone is muted by hand
+(`voxtype meeting mute`): the meeting records silence in its place. It is
+absent when not muted, as from a daemon that predates it; read that as
+`false`. Changes arrive as `mic_mute` events.
 
 `recording_notice` is `true` while the user has not acknowledged the
 recording-consent notice ([Meeting Mode](MEETING_MODE.md#recording-consent)).
@@ -531,6 +543,23 @@ the daemon summarizes in the background after the transcript is saved, and
 by then it may be `idle` or recording the next meeting. It ends with
 `summary_ready`, or with an `error` that names the same meeting. A meeting
 with the summary at stop off, or with no transcript, sends neither.
+
+#### `mic_mute`
+
+```json
+{"event": "mic_mute", "muted": true, "meeting_id": "a32baa9b-b9df-4051-8830-b422d21495ed"}
+```
+
+The user's microphone was muted (`true`) or unmuted by hand in the running
+meeting: `voxtype meeting mute`, `meeting unmute`, `meeting mute --toggle`,
+or a view's mute button, which should run those commands and show this
+state. While muted the meeting records silence in place of the microphone
+and the microphone's `levels` read silence; the loopback is recorded as
+usual. The `hello` snapshot carries it as `mic_muted`. The mute ends with
+the meeting: a muted meeting that ends sends `mic_mute` with `false` after
+its `idle` status, and a view should treat `idle` as not muted either way.
+A meeting started with `meeting start --mute` sends `mic_mute` right after
+it starts recording.
 
 #### `summary_ready`
 
