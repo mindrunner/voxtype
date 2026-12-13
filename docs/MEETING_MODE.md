@@ -1312,6 +1312,10 @@ echo_cancel = "auto"
 # the misheard-words check looks at lines up to this many words (default: 4)
 echo_guard = true
 echo_fuzzy_max_words = 4
+
+# Leave out of the meeting what you dictate into other apps (default: false)
+mute_while_dictating = false
+dictation_mute_tail_ms = 500
 ```
 
 Setting `loopback_device = "auto"` lets voxtype capture system audio (the other side of a call). When loopback is active, speaker attribution can distinguish between "You" (from the mic) and "Remote" (from system audio).
@@ -1358,6 +1362,18 @@ Echo cancellation removes most of what your speakers play from the microphone. W
 - Your own lines stay. Before touching a line the guard compares both tracks' audio levels: your voice is louder on the microphone than the echo can explain, so a line with any of your own speech in it stays yours, and "yes" said over the other side's "yes" stays too.
 
 Short lines with exactly the remote's words, and runs of four or more of them, are removed whether the guard is on or off. See [`echo_guard`](CONFIGURATION.md#echo_guard) for the details.
+
+### Dictating During a Meeting
+
+You can keep dictating into other apps while a meeting records. The meeting records your microphone the whole time, so the words you dictate also become your lines in the transcript. To keep them out, turn on `mute_while_dictating`. While dictation records (push to talk, toggle, or `voxtype record`), and for half a second after it stops, the meeting gets silence in place of your microphone, and the meeting view's microphone meter stays flat. The other side of the call is recorded as before.
+
+```toml
+[meeting.audio]
+mute_while_dictating = true     # default: false
+dictation_mute_tail_ms = 500    # how long the silence lasts after dictation stops
+```
+
+Or run `voxtype config set meeting.audio.mute_while_dictating true` and restart the daemon. See [`mute_while_dictating`](CONFIGURATION.md#mute_while_dictating).
 
 ### Diarization Settings
 

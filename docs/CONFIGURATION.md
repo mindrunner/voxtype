@@ -4552,6 +4552,33 @@ voxtype config set meeting.audio.echo_guard false
 voxtype config set meeting.audio.echo_fuzzy_max_words 3
 ```
 
+### mute_while_dictating
+
+**Type:** Boolean
+**Default:** `false`
+**Required:** No
+**Environment variable:** `VOXTYPE_MEETING_MUTE_WHILE_DICTATING`
+
+Keep dictation out of the meeting. A meeting records your microphone the whole time, so text you dictate into another app while it records (push to talk, toggle, or `voxtype record`) would also become your lines in the meeting's transcript. While dictation records, the meeting gets silence in place of your microphone, and for `dictation_mute_tail_ms` after it stops. The loopback, the other side of the call, is recorded as before. The silence keeps the microphone track its full length, so the two tracks stay in step; with `retain_audio` on, the kept microphone audio has the same gap. The meeting view's microphone meter shows the silence as well.
+
+Anything you say to the meeting while dictation records is left out of the transcript too. The default, `false`, records the microphone into the meeting throughout, as before.
+
+### dictation_mute_tail_ms
+
+**Type:** Integer (0-5000)
+**Default:** `500`
+**Required:** No
+**Environment variable:** `VOXTYPE_MEETING_DICTATION_MUTE_TAIL_MS`
+
+How long the meeting's microphone stays silent after dictation stops, in milliseconds. It covers the audio still in the capture and echo-cancellation buffers when the key is released, and the last syllable said while letting go. Raise it if the last word of a dictation still shows up in the meeting; lower it if your first words to the meeting after a dictation go missing.
+
+```bash
+voxtype config set meeting.audio.mute_while_dictating true
+voxtype config set meeting.audio.dictation_mute_tail_ms 800
+```
+
+A running meeting keeps the values it started with; a change applies after a daemon restart.
+
 ### vad_threshold
 
 **Type:** Float
@@ -4571,6 +4598,8 @@ loopback_device = "auto"
 echo_cancel = "auto"  # WebRTC canceller on speakers, GTCRN on headphones
 echo_guard = true  # Keep the call heard through speakers out of your lines
 echo_fuzzy_max_words = 4
+mute_while_dictating = true  # Keep dictation out of the meeting's transcript
+dictation_mute_tail_ms = 500
 vad_threshold = 0.001  # Optional: quiet mic tuning
 ```
 
@@ -5455,6 +5484,8 @@ Any config file setting can be overridden via environment variable. These are ap
 | `VOXTYPE_MEETING_ANNOUNCEMENT_FILE` | path | `meeting.announcement_file` |
 | `VOXTYPE_MEETING_ANNOUNCEMENT_VOICE` | string | `meeting.announcement_voice` |
 | `VOXTYPE_MEETING_ANNOUNCEMENT_VOLUME` | float | `meeting.announcement_volume` |
+| `VOXTYPE_MEETING_MUTE_WHILE_DICTATING` | bool | `meeting.audio.mute_while_dictating` |
+| `VOXTYPE_MEETING_DICTATION_MUTE_TAIL_MS` | integer | `meeting.audio.dictation_mute_tail_ms` |
 | `VOXTYPE_LARD_MODEL_PATH` | path | `text.lard_model_path` |
 | `VOXTYPE_TEXT_LANGUAGE` | string | `text.language` |
 | `VOXTYPE_PUNCTUATION_CASING` | bool | `text.punctuation_casing` |

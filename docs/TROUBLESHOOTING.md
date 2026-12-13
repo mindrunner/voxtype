@@ -2312,6 +2312,14 @@ With `announcement_voice = "jessica"`, a status line ending "Note: the Jessica v
 
 `voxtype meeting announcement` shows the voice in use and whether Jessica has been downloaded.
 
+### Dictated text shows up in the meeting transcript, or my words after a dictation are missing
+
+With `[meeting.audio] mute_while_dictating` on (it is off by default), the meeting hears silence on your microphone while dictation records, and for `dictation_mute_tail_ms` after it stops. The microphone meter in the meeting view stays flat while it is silenced. The daemon logs each change at info level ("the meeting hears silence on the microphone", "the meeting hears the microphone again"); the packaged service runs `voxtype -q daemon`, which logs errors only, so run the daemon without `-q` (or with `RUST_LOG=voxtype=info`) to see them in `journalctl --user -u voxtype`.
+
+- **The last word of a dictation is still in the transcript**: raise `dictation_mute_tail_ms`, for example `voxtype config set meeting.audio.dictation_mute_tail_ms 800`. The echo canceller can hold audio a little longer than the default covers.
+- **Dictation is in the transcript at all**: turn it on with `voxtype config set meeting.audio.mute_while_dictating true`. A change applies after a daemon restart (`systemctl --user restart voxtype`, which ends a meeting that is recording).
+- **Your first words to the meeting after a dictation are missing**: lower `dictation_mute_tail_ms`, or wait half a second after releasing the key.
+
 ### Meeting audio is saved as WAV instead of Opus
 
 With `[meeting] retain_audio = true`, voxtype encodes the audio with

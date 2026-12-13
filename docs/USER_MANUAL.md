@@ -3269,6 +3269,8 @@ loopback_device = "auto"         # Capture remote participants: "auto", "disable
 echo_cancel = "auto"             # GTCRN neural enhancement + transcript dedup
 echo_guard = true                # Keep the call heard through speakers out of your lines
 echo_fuzzy_max_words = 4         # Longest line the misheard-words check looks at
+mute_while_dictating = false     # true keeps dictation into other apps out of the meeting
+dictation_mute_tail_ms = 500     # Mic stays silent this long after dictation stops
 vad_threshold = 0.01             # Lower to 0.001 for quiet mics; 0.0 disables meeting VAD
 
 [meeting.diarization]

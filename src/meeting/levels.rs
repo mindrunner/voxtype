@@ -32,6 +32,10 @@ struct Accum {
 #[derive(Debug, Default)]
 pub struct TrackMeter {
     acc: Mutex<Accum>,
+    /// Set while the meeting records silence in place of this track (the
+    /// microphone while dictation records): the meter then reads silence
+    /// too, so it shows what the meeting gets.
+    muted: AtomicBool,
 }
 
 /// One track's level over one window.
@@ -50,15 +54,23 @@ impl TrackMeter {
         Arc::new(Self::default())
     }
 
-    /// Add samples as they arrive from the capture.
+    /// Read silence from now on (`true`), or the samples again (`false`).
+    pub fn set_muted(&self, muted: bool) {
+        self.muted.store(muted, Ordering::Relaxed);
+    }
+
+    /// Add samples as they arrive from the capture. While muted they count
+    /// as silence, but still move the window's sample count.
     pub fn feed(&self, samples: &[f32]) {
         if samples.is_empty() {
             return;
         }
         let (mut sum_sq, mut peak) = (0.0f64, 0.0f32);
-        for &s in samples {
-            sum_sq += (s as f64) * (s as f64);
-            peak = peak.max(s.abs());
+        if !self.muted.load(Ordering::Relaxed) {
+            for &s in samples {
+                sum_sq += (s as f64) * (s as f64);
+                peak = peak.max(s.abs());
+            }
         }
         if let Ok(mut acc) = self.acc.lock() {
             acc.sum_sq += sum_sq;
@@ -193,6 +205,20 @@ mod tests {
         m.feed(&[0.0; 1600]);
         assert_eq!(dbfs(m.take().unwrap().rms), SILENCE_DBFS);
         assert_eq!(dbfs(1.0), 0.0);
+    }
+
+    #[test]
+    fn a_muted_meter_reads_silence_and_keeps_counting() {
+        let m = TrackMeter::new();
+        m.set_muted(true);
+        m.feed(&tone(0.5, 1600));
+        let w = m.take().unwrap();
+        assert_eq!(w.samples, 1600);
+        assert_eq!(dbfs(w.rms), SILENCE_DBFS);
+        assert_eq!(dbfs(w.peak), SILENCE_DBFS);
+        m.set_muted(false);
+        m.feed(&tone(0.5, 1600));
+        assert_eq!(dbfs(m.take().unwrap().peak), -6.0);
     }
 
     /// Feeds 100 ms of tone per tick on the mic and silence on the
