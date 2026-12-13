@@ -62,6 +62,16 @@ pub(crate) fn format_meeting_config_section(meeting: &config::MeetingConfig) -> 
         "  echo_fuzzy_max_words = {}",
         meeting.audio.echo_fuzzy_max_words
     );
+    let _ = writeln!(
+        s,
+        "  mute_while_dictating = {}",
+        meeting.audio.mute_while_dictating
+    );
+    let _ = writeln!(
+        s,
+        "  dictation_mute_tail_ms = {}",
+        meeting.audio.dictation_mute_tail_ms
+    );
 
     let _ = writeln!(s, "\n[meeting.diarization]");
     let _ = writeln!(s, "  enabled = {}", meeting.diarization.enabled);
