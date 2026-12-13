@@ -2319,6 +2319,7 @@ While dictation records, the meeting hears silence on your microphone (`[meeting
 - **The last word of a dictation is still in the transcript**: raise `dictation_mute_tail_ms`, for example `voxtype config set meeting.audio.dictation_mute_tail_ms 800`. The echo canceller can hold audio a little longer than the default covers.
 - **Dictation is in the transcript at all**: check that `voxtype config get meeting.audio.mute_while_dictating` is `true`. A change applies after a daemon restart (`systemctl --user restart voxtype`, which ends a meeting that is recording).
 - **Your first words to the meeting after a dictation are missing**: lower `dictation_mute_tail_ms`, or wait half a second after releasing the key.
+- **None of your words are in the transcript, and the microphone meter stays flat**: the microphone may be muted in the meeting by hand. `voxtype meeting status` then says `Microphone: muted`; run `voxtype meeting unmute`, or press **Unmute mic** in the meeting view. The daemon logs "Meeting microphone muted" and "unmuted" at info level.
 
 ### Meeting audio is saved as WAV instead of Opus
 

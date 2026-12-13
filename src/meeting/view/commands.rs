@@ -154,6 +154,26 @@ pub fn resume() -> Request {
     }
 }
 
+/// Mute your microphone in the recording meeting.
+pub fn mute() -> Request {
+    Request {
+        what: "Mute".into(),
+        args: args(["meeting", "mute"]),
+        stdin: None,
+        reload: false,
+    }
+}
+
+/// Record your microphone again.
+pub fn unmute() -> Request {
+    Request {
+        what: "Unmute".into(),
+        args: args(["meeting", "unmute"]),
+        stdin: None,
+        reload: false,
+    }
+}
+
 /// Start a meeting, titled `title` when it is not empty.
 pub fn start(title: &str) -> Request {
     let mut args = args(["meeting", "start"]);
@@ -311,6 +331,9 @@ mod tests {
         assert_eq!(notes.stdin.as_deref(), Some("agenda"));
         assert_eq!(ask("m1", "q"), ["meeting", "ask", "m1", "q", "--json"]);
         assert!(stop().args.ends_with(&["stop".to_string()]));
+        assert_eq!(mute().args, ["meeting", "mute"]);
+        assert_eq!(unmute().args, ["meeting", "unmute"]);
+        assert_eq!(mute().what, "Mute");
     }
 
     #[test]

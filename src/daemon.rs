@@ -868,6 +868,8 @@ fn cleanup_meeting_files() {
         meeting::retitle::TRIGGER,
         meeting::notice::ACK_TRIGGER,
         meeting::SUMMARY_UPDATED_TRIGGER,
+        meeting::dictation_mute::TRIGGER,
+        meeting::dictation_mute::STATE_FILE,
     ] {
         let file = runtime_dir.join(name);
         if file.exists() {
@@ -4009,7 +4011,15 @@ impl Daemon {
         // meeting fully ended (or none is running): reset everything so a
         // HUD connecting afterwards doesn't see a stale title/transcript
         // from the meeting that just finished.
+        let mut unmuted_meeting = None;
         if state_name == "idle" {
+            // A manual mute ends with its meeting.
+            if self.meeting_hud.mic_muted {
+                unmuted_meeting = Some(self.meeting_hud.meeting_id.clone());
+            }
+            self.meeting_dictation_mute
+                .set_manual(false, std::time::Instant::now());
+            meeting::dictation_mute::write_state(&Config::runtime_dir(), false);
             self.meeting_hud = meeting::MeetingHudState::idle();
             meeting::silent_track::write_status(&Config::runtime_dir(), &[]);
         } else {
@@ -4025,6 +4035,49 @@ impl Daemon {
         if let Some(ref hub) = self.meeting_event_hub {
             hub.update_snapshot(&self.meeting_hud);
             hub.publish_status(state_name);
+            if let Some(meeting_id) = unmuted_meeting {
+                hub.publish_mic_mute(false, meeting_id.as_deref());
+            }
+        }
+    }
+
+    /// Mute (`true`) or unmute the running meeting's microphone by hand
+    /// (`voxtype meeting mute`, `unmute`, `start --mute`): the meeting
+    /// records silence in its place. Tells the status file, the level meter
+    /// and meeting.sock when it changed.
+    fn set_meeting_mic_muted(&mut self, muted: bool) {
+        self.set_meeting_mic_muted_in(muted, &Config::runtime_dir());
+    }
+
+    /// [`Self::set_meeting_mic_muted`], with the status file in
+    /// `runtime_dir`.
+    fn set_meeting_mic_muted_in(&mut self, muted: bool, runtime_dir: &Path) {
+        let now = std::time::Instant::now();
+        if !self.meeting_dictation_mute.set_manual(muted, now) {
+            tracing::debug!(
+                "Meeting microphone already {}",
+                if muted { "muted" } else { "unmuted" }
+            );
+            return;
+        }
+        if muted {
+            tracing::info!("Meeting microphone muted: the meeting records silence in its place");
+        } else if self.meeting_dictation_mute.muted(now) {
+            tracing::info!("Meeting microphone unmuted; it stays silent while dictation records");
+        } else {
+            tracing::info!("Meeting microphone unmuted: the meeting hears the microphone again");
+        }
+        meeting::dictation_mute::write_state(runtime_dir, muted);
+        if let Some(ref capture) = self.meeting_audio_capture {
+            capture
+                .meters()
+                .mic
+                .set_muted(self.meeting_dictation_mute.muted(now));
+        }
+        self.meeting_hud.mic_muted = muted;
+        if let Some(ref hub) = self.meeting_event_hub {
+            hub.update_snapshot(&self.meeting_hud);
+            hub.publish_mic_mute(muted, self.meeting_hud.meeting_id.as_deref());
         }
     }
 
@@ -4235,6 +4288,7 @@ impl Daemon {
                 (clip, volume)
             });
         let announces = announce_clip.is_some();
+        let start_muted = options.mute;
 
         // CLI override (validated against DIARIZATION_BACKENDS by clap) wins over config.
         let backend = diarization_override
@@ -4365,6 +4419,8 @@ impl Daemon {
                             recording_notice: false,
                             announcement: None,
                             announces,
+                            // Set with the mute gate, below.
+                            mic_muted: false,
                         };
                         self.update_meeting_state("recording", Some(&id_str));
                         tracing::info!("Meeting started: {}", meeting_id);
@@ -4399,6 +4455,9 @@ impl Daemon {
                             meeting::dictation_mute::DictationMute::from_config(
                                 &self.config.meeting.audio,
                             );
+                        if start_muted {
+                            self.set_meeting_mic_muted(true);
+                        }
                         self.meeting_error_notified = false;
                         // One a crashed daemon left behind is not this meeting's.
                         meeting::silent_track::write_status(&Config::runtime_dir(), &[]);
@@ -5026,6 +5085,24 @@ impl Daemon {
                 changed = true;
             }
             ack_meeting_start();
+        }
+
+        // After a start, so a mute sent while the meeting was starting
+        // reaches it.
+        if let Some(request) = meeting::dictation_mute::take_trigger(&Config::runtime_dir()) {
+            let recording_or_paused = self
+                .meeting_daemon
+                .as_ref()
+                .is_some_and(|d| d.state().is_active() || d.state().is_paused());
+            if recording_or_paused {
+                let muted = request.apply_to(self.meeting_dictation_mute.manual());
+                self.set_meeting_mic_muted(muted);
+            } else {
+                tracing::debug!(
+                    "Ignoring meeting microphone {} request: no meeting records",
+                    request.as_str()
+                );
+            }
         }
 
         if check_meeting_stop() && self.meeting_daemon.is_some() {
@@ -8415,6 +8492,52 @@ while True:
         daemon.buffer_meeting_samples(samples(), back);
         assert!(daemon.meeting_mic_buffer[2400..].iter().all(|&s| s == 0.5));
 
+        assert_eq!(daemon.meeting_mic_buffer.len(), 3200);
+        assert_eq!(daemon.meeting_loopback_buffer.len(), 3200);
+        assert!(daemon.meeting_loopback_buffer.iter().all(|&s| s == 0.25));
+    }
+
+    /// `voxtype meeting mute`: the meeting's mic gets silence until
+    /// unmuted, with or without dictation, the loopback is kept, both
+    /// tracks keep their length, and the status file and HUD snapshot say
+    /// so. Unmuting has no tail.
+    #[tokio::test]
+    async fn a_manual_mute_silences_the_meeting_mic_until_unmuted() {
+        let mut config = crate::config::Config::default();
+        config.whisper.on_demand_loading = true;
+        config.audio.feedback.enabled = false;
+        // Dictation muting off: the manual mute does not depend on it.
+        config.meeting.audio.mute_while_dictating = false;
+        let mut daemon = super::Daemon::new(config.clone(), None);
+        daemon.meeting_dictation_mute =
+            crate::meeting::dictation_mute::DictationMute::from_config(&config.meeting.audio);
+        let runtime = TempDir::new().unwrap();
+        let samples = || crate::audio::DualSamples {
+            mic: vec![0.5; 800],
+            loopback: vec![0.25; 800],
+        };
+        let t0 = std::time::Instant::now();
+
+        daemon.buffer_meeting_samples(samples(), t0);
+        daemon.set_meeting_mic_muted_in(true, runtime.path());
+        assert!(daemon.meeting_hud.mic_muted);
+        assert!(crate::meeting::dictation_mute::read_state(runtime.path()));
+        let later = std::time::Instant::now();
+        daemon.meeting_dictation_mute.observe(true, later);
+        daemon.buffer_meeting_samples(samples(), later);
+        daemon.meeting_dictation_mute.observe(false, later);
+        daemon.buffer_meeting_samples(samples(), later);
+
+        daemon.set_meeting_mic_muted_in(false, runtime.path());
+        assert!(!daemon.meeting_hud.mic_muted);
+        assert!(!crate::meeting::dictation_mute::read_state(runtime.path()));
+        daemon.buffer_meeting_samples(samples(), std::time::Instant::now());
+
+        assert!(daemon.meeting_mic_buffer[..800].iter().all(|&s| s == 0.5));
+        assert!(daemon.meeting_mic_buffer[800..2400]
+            .iter()
+            .all(|&s| s == 0.0));
+        assert!(daemon.meeting_mic_buffer[2400..].iter().all(|&s| s == 0.5));
         assert_eq!(daemon.meeting_mic_buffer.len(), 3200);
         assert_eq!(daemon.meeting_loopback_buffer.len(), 3200);
         assert!(daemon.meeting_loopback_buffer.iter().all(|&s| s == 0.25));

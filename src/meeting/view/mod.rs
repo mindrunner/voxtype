@@ -88,6 +88,15 @@ pub enum ViewEvent {
         echo_cancel: Option<String>,
         #[serde(default)]
         segments: Vec<TranscriptSegment>,
+        /// Absent (not muted, or an older daemon) reads as false.
+        #[serde(default)]
+        mic_muted: bool,
+    },
+    /// Your microphone was muted or unmuted by hand in the running meeting
+    MicMute {
+        muted: bool,
+        #[serde(default)]
+        meeting_id: Option<String>,
     },
     Segments {
         #[serde(default)]
@@ -328,6 +337,9 @@ pub struct MeetingView {
     pub state: ViewState,
     /// The meeting's echo handling (`webrtc`, `gtcrn`, `none`), when known.
     pub echo_cancel: Option<String>,
+    /// Your microphone is muted by hand in the running meeting (`voxtype
+    /// meeting mute`): it records silence in its place.
+    pub mic_muted: bool,
     /// Connected to the daemon's socket. Always false for a stored meeting.
     pub connected: bool,
     /// Follows the live socket. False for a meeting loaded from storage,
@@ -374,6 +386,7 @@ impl MeetingView {
             duration_secs: None,
             state: ViewState::Idle,
             echo_cancel: None,
+            mic_muted: false,
             connected: false,
             live: true,
             lines: Vec::new(),
@@ -401,6 +414,7 @@ impl MeetingView {
             duration_secs: m.duration_secs,
             state: ViewState::Ended,
             echo_cancel: None,
+            mic_muted: false,
             connected: false,
             live: false,
             lines: Vec::new(),
@@ -474,6 +488,7 @@ impl MeetingView {
 
     fn end(&mut self) {
         self.state = ViewState::Ended;
+        self.mic_muted = false;
         if self.ended_at.is_none() {
             self.ended_at = Some(Utc::now());
         }
@@ -548,6 +563,7 @@ impl MeetingView {
                 started_at,
                 echo_cancel,
                 segments,
+                mic_muted,
             } => {
                 self.connected = true;
                 let state = ViewState::from_status(&status).unwrap_or(ViewState::Idle);
@@ -558,6 +574,7 @@ impl MeetingView {
                     self.title = title;
                     self.started_at = started_at;
                     self.echo_cancel = echo_cancel;
+                    self.mic_muted = mic_muted;
                     self.state = state;
                     if state != ViewState::Recording {
                         self.levels = None;
@@ -566,6 +583,7 @@ impl MeetingView {
                     return Change::Reset;
                 }
                 self.levels = None;
+                self.mic_muted = false;
                 // Idle: a meeting we were showing ended while we were away
                 // (or the daemon restarted under it).
                 if self.meeting_id.is_some() || !self.lines.is_empty() {
@@ -576,6 +594,16 @@ impl MeetingView {
                     return Change::Nothing;
                 }
                 self.state = ViewState::Idle;
+                Change::State
+            }
+            ViewEvent::MicMute { muted, meeting_id } => {
+                if !self.state.is_live() || !self.is_ours(meeting_id.as_deref()) {
+                    return Change::Nothing;
+                }
+                if self.mic_muted == muted {
+                    return Change::Nothing;
+                }
+                self.mic_muted = muted;
                 Change::State
             }
             ViewEvent::Segments { segments } => {
@@ -1067,6 +1095,47 @@ mod tests {
             ]
         );
         assert_eq!(v.speaker_index(&v.lines()[2]), Some(0));
+    }
+
+    #[test]
+    fn the_mic_mute_follows_hello_and_its_event_and_ends_with_the_meeting() {
+        let mut v = MeetingView::live();
+        v.apply_line(&hello("recording", "m1", vec![]));
+        assert!(!v.mic_muted, "absent reads as not muted");
+        assert_eq!(
+            v.apply_line(r#"{"event":"mic_mute","muted":true,"meeting_id":"m1"}"#),
+            Change::State
+        );
+        assert!(v.mic_muted);
+        // Another meeting's is not ours; the same state again is nothing.
+        assert_eq!(
+            v.apply_line(r#"{"event":"mic_mute","muted":false,"meeting_id":"m2"}"#),
+            Change::Nothing
+        );
+        assert_eq!(
+            v.apply_line(r#"{"event":"mic_mute","muted":true}"#),
+            Change::Nothing
+        );
+        // Paused, it stays muted.
+        v.apply_line(r#"{"event":"status","status":"paused"}"#);
+        assert!(v.mic_muted);
+        v.apply_line(r#"{"event":"mic_mute","muted":false,"meeting_id":"m1"}"#);
+        assert!(!v.mic_muted);
+
+        // A reconnect reads it from hello.
+        let mut muted_hello: serde_json::Value =
+            serde_json::from_str(&hello("recording", "m1", vec![])).unwrap();
+        muted_hello["mic_muted"] = true.into();
+        v.apply_line(&muted_hello.to_string());
+        assert!(v.mic_muted);
+        v.apply_line(r#"{"event":"status","status":"idle"}"#);
+        assert_eq!(v.state, ViewState::Ended);
+        assert!(!v.mic_muted, "the mute ends with the meeting");
+        // No meeting: an event is not applied.
+        assert_eq!(
+            v.apply_line(r#"{"event":"mic_mute","muted":true}"#),
+            Change::Nothing
+        );
     }
 
     #[test]

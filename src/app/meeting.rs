@@ -48,6 +48,7 @@ pub(crate) async fn run_meeting_command(
             announcement_file,
             announcement_voice,
             announcement_volume,
+            mute,
         } => {
             let title_from_window = title.is_none() && window_title.is_some();
             let title = title.or(window_title);
@@ -69,6 +70,7 @@ pub(crate) async fn run_meeting_command(
                 language,
                 url: url.filter(|u| !u.trim().is_empty()),
                 title_from_window,
+                mute,
                 ..Default::default()
             };
             if let Err(e) = meeting::start::meeting_transcription_config(config, &options) {
@@ -405,6 +407,19 @@ pub(crate) async fn run_meeting_command(
             println!("Meeting resume requested.");
         }
 
+        MeetingAction::Mute { toggle } => {
+            let request = if toggle {
+                meeting::dictation_mute::Request::Toggle
+            } else {
+                meeting::dictation_mute::Request::Mute
+            };
+            request_mic_mute(request)?;
+        }
+
+        MeetingAction::Unmute => {
+            request_mic_mute(meeting::dictation_mute::Request::Unmute)?;
+        }
+
         MeetingAction::Status { json } => {
             let (phase, meeting_id) = meeting_phase(&config::Config::runtime_dir());
             let active = phase != MeetingPhase::Idle;
@@ -426,11 +441,15 @@ pub(crate) async fn run_meeting_command(
             } else {
                 Vec::new()
             };
+            // Your microphone muted by hand (`meeting mute`).
+            let mic_muted =
+                active && meeting::dictation_mute::read_state(&config::Config::runtime_dir());
             if json {
                 let payload = serde_json::json!({
                     "active": active,
                     "status": phase.as_str(),
                     "meeting_id": meeting_id,
+                    "mic_muted": mic_muted,
                     "echo_cancel": echo_cancel,
                     "announcement": announcement.as_ref().map(meeting::announce::Status::to_json),
                     "untranscribed_tracks": untranscribed
@@ -447,6 +466,9 @@ pub(crate) async fn run_meeting_command(
                 println!("Meeting Status: {}", phase.as_str());
                 if let Some(id) = meeting_id {
                     println!("Meeting ID: {}", id);
+                }
+                if mic_muted {
+                    println!("Microphone: muted (voxtype meeting unmute)");
                 }
                 if let Some(path) = echo_cancel {
                     println!("Echo handling: {}", path);
@@ -1693,6 +1715,59 @@ impl MeetingPhase {
             MeetingPhase::Finalizing => "finalizing",
         }
     }
+}
+
+/// Ask the daemon to mute, unmute or toggle the running meeting's
+/// microphone (`voxtype meeting mute` / `unmute`).
+fn request_mic_mute(request: meeting::dictation_mute::Request) -> anyhow::Result<()> {
+    use meeting::dictation_mute::Request;
+    check_daemon_running()?;
+
+    let runtime_dir = config::Config::runtime_dir();
+    match meeting_phase(&runtime_dir).0 {
+        MeetingPhase::Idle => {
+            eprintln!("Error: No meeting in progress.");
+            std::process::exit(1);
+        }
+        MeetingPhase::Stopping | MeetingPhase::Finalizing => {
+            eprintln!("Error: The meeting is ending; it no longer records the microphone.");
+            std::process::exit(1);
+        }
+        // Starting, recording, paused, or on the way between: a meeting
+        // that is still starting takes the request once it records.
+        _ => {}
+    }
+
+    // Already as asked, with nothing else pending: say so.
+    let pending = runtime_dir.join(meeting::dictation_mute::TRIGGER).exists();
+    let muted = meeting::dictation_mute::read_state(&runtime_dir);
+    if !pending {
+        match (request, muted) {
+            (Request::Mute, true) => {
+                println!("Microphone already muted in the recording.");
+                return Ok(());
+            }
+            (Request::Unmute, false) => {
+                println!("Microphone not muted.");
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+
+    std::fs::write(
+        runtime_dir.join(meeting::dictation_mute::TRIGGER),
+        request.as_str(),
+    )?;
+    match request {
+        Request::Mute => println!("Microphone mute requested."),
+        Request::Unmute => println!("Microphone unmute requested."),
+        Request::Toggle => println!(
+            "Microphone {} requested.",
+            if muted { "unmute" } else { "mute" }
+        ),
+    }
+    Ok(())
 }
 
 /// The daemon's own view from `meeting_state`.

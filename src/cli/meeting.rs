@@ -21,7 +21,8 @@ pub enum MeetingAction {
         voxtype meeting start --model large-v3-turbo --language de\n  \
         voxtype meeting start --engine parakeet --model parakeet-ultra-Q8_0.gguf\n  \
         voxtype meeting start --announce\n  \
-        voxtype meeting start --announce --announcement-file ~/announce-de.wav")]
+        voxtype meeting start --announce --announcement-file ~/announce-de.wav\n  \
+        voxtype meeting start --mute")]
     Start {
         /// Meeting title (optional)
         #[arg(long, short)]
@@ -107,6 +108,12 @@ pub enum MeetingAction {
         /// (VOXTYPE_MEETING_ANNOUNCEMENT_VOLUME), 0.5 by default.
         #[arg(long, value_name = "0.0-1.0", value_parser = super::parse_announcement_volume)]
         announcement_volume: Option<f32>,
+
+        /// Start with your microphone muted in the recording: the meeting
+        /// records silence in place of your microphone, and the call's side
+        /// as usual, until `voxtype meeting unmute`
+        #[arg(long)]
+        mute: bool,
     },
     /// Stop the current meeting
     Stop,
@@ -114,6 +121,27 @@ pub enum MeetingAction {
     Pause,
     /// Resume a paused meeting
     Resume,
+    /// Mute your microphone in the recording meeting
+    ///
+    /// For when you are muted in the call and do not want your microphone in
+    /// the recording. The meeting records silence in place of your
+    /// microphone until `voxtype meeting unmute`; the other side of the call
+    /// is recorded as usual. The mute ends with the meeting. Only voxtype's
+    /// recording is muted, not the microphone itself or the call.
+    #[command(after_help = "Examples:\n  \
+        voxtype meeting mute\n  \
+        voxtype meeting mute --toggle\n  \
+        voxtype meeting unmute")]
+    Mute {
+        /// Mute when unmuted, unmute when muted (for a keybinding)
+        #[arg(long)]
+        toggle: bool,
+    },
+    /// Unmute your microphone in the recording meeting
+    ///
+    /// Undoes `voxtype meeting mute` (or `meeting start --mute`): the meeting
+    /// records your microphone again from now on.
+    Unmute,
     /// Show meeting status
     Status {
         /// Output as JSON instead of human-readable text
@@ -1258,6 +1286,37 @@ mod tests {
             }
             _ => panic!("Expected Meeting Start command"),
         }
+    }
+
+    #[test]
+    fn meeting_mute_commands() {
+        let parse = |args: &[&str]| {
+            let mut argv = vec!["voxtype", "meeting"];
+            argv.extend_from_slice(args);
+            match Cli::try_parse_from(argv).map(|cli| cli.command) {
+                Ok(Some(Commands::Meeting { action })) => Ok(action),
+                Ok(_) => panic!("Expected a meeting command"),
+                Err(e) => Err(e),
+            }
+        };
+        assert!(matches!(
+            parse(&["mute"]),
+            Ok(MeetingAction::Mute { toggle: false })
+        ));
+        assert!(matches!(
+            parse(&["mute", "--toggle"]),
+            Ok(MeetingAction::Mute { toggle: true })
+        ));
+        assert!(matches!(parse(&["unmute"]), Ok(MeetingAction::Unmute)));
+        assert!(parse(&["unmute", "--toggle"]).is_err());
+        assert!(matches!(
+            parse(&["start"]),
+            Ok(MeetingAction::Start { mute: false, .. })
+        ));
+        assert!(matches!(
+            parse(&["start", "--mute", "--title", "Standup"]),
+            Ok(MeetingAction::Start { mute: true, .. })
+        ));
     }
 
     #[test]

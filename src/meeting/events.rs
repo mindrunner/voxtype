@@ -105,6 +105,9 @@ pub struct MeetingHudState {
     /// This meeting announces the recording, so views word the consent
     /// notice accordingly from the start, before the announcement plays
     pub announces: bool,
+    /// Your microphone is muted by hand (`voxtype meeting mute`): the
+    /// meeting records silence in its place
+    pub mic_muted: bool,
 }
 
 impl MeetingHudState {
@@ -178,6 +181,15 @@ enum WireEvent {
         announces: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         announcement: Option<serde_json::Value>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        mic_muted: bool,
+    },
+    /// Your microphone was muted or unmuted by hand in the running meeting
+    /// (`voxtype meeting mute` / `unmute`, a view's Mute button).
+    MicMute {
+        muted: bool,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        meeting_id: Option<String>,
     },
     /// The stored summary changed without being regenerated (action-item
     /// owners followed a speaker rename): views showing it read it again.
@@ -278,6 +290,7 @@ impl WireEvent {
                 .announcement
                 .as_ref()
                 .map(crate::meeting::announce::Status::to_json),
+            mic_muted: state.mic_muted,
         }
     }
 
@@ -507,6 +520,15 @@ impl MeetingEventHub {
             detail: status.detail.clone(),
             note: status.note.clone(),
             text: status.describe(),
+        });
+    }
+
+    /// Broadcast a `mic_mute` event: your microphone was muted or unmuted
+    /// by hand in the meeting `meeting_id`.
+    pub fn publish_mic_mute(&self, muted: bool, meeting_id: Option<&str>) {
+        self.publish(WireEvent::MicMute {
+            muted,
+            meeting_id: meeting_id.map(str::to_string),
         });
     }
 
@@ -1079,6 +1101,43 @@ mod tests {
         hub.publish_status("recording");
         let status = read_line(&mut client).await;
         assert_eq!(status["recording_notice"], false, "{status}");
+
+        hub.cleanup();
+    }
+
+    #[tokio::test]
+    async fn mic_mute_is_in_hello_and_sent_live() {
+        let (_tmp, path) = temp_socket_dir();
+        let hub = MeetingEventHub::start(path.clone())
+            .await
+            .expect("start hub");
+
+        let mut client = UnixStream::connect(&path).await.expect("connect");
+        let hello = read_line(&mut client).await;
+        // Not muted: the field is left out, as older daemons send it.
+        assert!(hello.get("mic_muted").is_none(), "{hello}");
+
+        let mut state = MeetingHudState::idle();
+        state.status = "recording".to_string();
+        state.meeting_id = Some("abc".to_string());
+        state.mic_muted = true;
+        hub.update_snapshot(&state);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        hub.publish_mic_mute(true, Some("abc"));
+        let event = read_line(&mut client).await;
+        assert_eq!(
+            event,
+            serde_json::json!({"event": "mic_mute", "muted": true, "meeting_id": "abc"})
+        );
+
+        let mut fresh = UnixStream::connect(&path).await.expect("connect");
+        let hello = read_line(&mut fresh).await;
+        assert_eq!(hello["mic_muted"], true, "{hello}");
+
+        hub.publish_mic_mute(false, Some("abc"));
+        let event = read_line(&mut client).await;
+        assert_eq!(event["event"], "mic_mute");
+        assert_eq!(event["muted"], false, "{event}");
 
         hub.cleanup();
     }

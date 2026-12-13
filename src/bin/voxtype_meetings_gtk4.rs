@@ -112,6 +112,7 @@ struct Ui {
     call_level: gtk4::LevelBar,
     back_button: gtk4::Button,
     pause_button: gtk4::Button,
+    mute_button: gtk4::Button,
     stop_button: gtk4::Button,
     transcript: gtk4::ListBox,
     transcript_scroll: gtk4::ScrolledWindow,
@@ -323,15 +324,17 @@ fn build_ui(app: &gtk4::Application) -> Ui {
         .default_height(680)
         .build();
 
-    // Header bar: back, state, title, elapsed; Pause and Stop.
+    // Header bar: back, state, title, elapsed; Mute, Pause and Stop.
     let header = gtk4::HeaderBar::new();
     let back_button = gtk4::Button::with_label("Meetings");
     let pause_button = gtk4::Button::with_label("Pause");
+    let mute_button = gtk4::Button::with_label("Mute mic");
     let stop_button = gtk4::Button::with_label("Stop");
     stop_button.add_css_class("destructive-action");
     header.pack_start(&back_button);
     header.pack_end(&stop_button);
     header.pack_end(&pause_button);
+    header.pack_end(&mute_button);
     let title_box = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
     let state_label = gtk4::Label::new(None);
     let title_label = gtk4::Label::new(None);
@@ -475,6 +478,7 @@ fn build_ui(app: &gtk4::Application) -> Ui {
         call_level,
         back_button,
         pause_button,
+        mute_button,
         stop_button,
         transcript,
         transcript_scroll,
@@ -578,7 +582,24 @@ fn refresh(ui: &Ui, st: &mut State) {
     });
     let live = st.stored.is_none() && st.live.state.is_live();
     ui.pause_button.set_visible(live && !showing_list);
+    ui.mute_button.set_visible(live && !showing_list);
     ui.stop_button.set_visible(live && !showing_list);
+    // Muted by hand: the meeting records silence in place of your mic.
+    let (mute_label, mute_tip) = if st.live.mic_muted {
+        (
+            "Unmute mic",
+            "Your microphone is muted in the recording. Click to record it again.",
+        )
+    } else {
+        (
+            "Mute mic",
+            "Record silence in place of your microphone, for when you are muted in the call",
+        )
+    };
+    ui.mute_button.set_label(mute_label);
+    ui.mute_button.set_tooltip_text(Some(mute_tip));
+    ui.mute_button
+        .update_property(&[gtk4::accessible::Property::Description(mute_tip)]);
     ui.pause_button
         .set_label(if st.live.state == ViewState::Paused {
             "Resume"
@@ -1022,7 +1043,7 @@ fn selected_segment(ui: &Ui, st: &State) -> Option<u32> {
 }
 
 fn wire(ui: Rc<Ui>, shared: Shared) {
-    // Pause / Resume / Stop.
+    // Pause / Resume / Mute / Unmute / Stop.
     {
         let s = shared.clone();
         ui.pause_button.connect_clicked(move |_| {
@@ -1031,6 +1052,17 @@ fn wire(ui: Rc<Ui>, shared: Shared) {
                 commands::resume()
             } else {
                 commands::pause()
+            });
+        });
+    }
+    {
+        let s = shared.clone();
+        ui.mute_button.connect_clicked(move |_| {
+            let st = s.borrow();
+            st.run(if st.live.mic_muted {
+                commands::unmute()
+            } else {
+                commands::mute()
             });
         });
     }
@@ -1409,6 +1441,8 @@ fn smoke_report(ui: &Ui, st: &State) -> serde_json::Value {
         "title": ui.title_label.text().to_string(),
         "connected": st.live.connected,
         "pause_visible": ui.pause_button.is_visible(),
+        "mute_visible": ui.mute_button.is_visible(),
+        "mute_label": ui.mute_button.label().map(|l| l.to_string()),
         "rows": rows,
         "chips": chips,
         "summary": ui.summary.text().to_string(),

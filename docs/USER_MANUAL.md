@@ -949,6 +949,9 @@ voxtype meeting start --announce       # Tell the call it is being recorded
 voxtype meeting stop                   # Stop the meeting
 voxtype meeting pause                  # Pause recording
 voxtype meeting resume                 # Resume recording
+voxtype meeting mute                   # Record silence in place of your mic
+voxtype meeting unmute                 # Record your mic again
+voxtype meeting mute --toggle          # Toggle it (for a keybinding)
 voxtype meeting status                 # Show current meeting status
 voxtype meeting list                   # List past meetings
 voxtype meeting export latest          # Export transcript (markdown)
@@ -3150,6 +3153,8 @@ voxtype meeting start --title "Weekly standup"
 # Control a running meeting
 voxtype meeting pause
 voxtype meeting resume
+voxtype meeting mute            # Leave your microphone out of the recording
+voxtype meeting unmute          # (or start muted: voxtype meeting start --mute)
 voxtype meeting stop
 
 # View meeting info

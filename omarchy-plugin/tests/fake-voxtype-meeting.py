@@ -6,6 +6,7 @@ view runs, standing in for the daemon by appending what it would do to the
 fake meeting.sock's control file (FAKE_MEETING_CTL; see fake-meeting-sock.py):
 
   meeting pause | resume        status paused | recording
+  meeting mute | unmute         mic_mute true | false
   meeting stop                  finalizing, then idle
   meeting start [--title T]     a new recording meeting
   meeting label M KEY NAME      the fake socket names KEY's lines, later and
@@ -1194,6 +1195,10 @@ def main():
         control({"cmd": "status", "status": "paused"})
     elif action == "resume":
         control({"cmd": "status", "status": "recording"})
+    elif action == "mute":
+        control({"cmd": "mic_mute", "muted": True})
+    elif action == "unmute":
+        control({"cmd": "mic_mute", "muted": False})
     elif action == "stop":
         control({"cmd": "stop"})
     elif action == "start":

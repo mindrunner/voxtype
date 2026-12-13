@@ -40,6 +40,10 @@ pub struct MeetingStartOptions {
     /// announcement_volume`
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub announcement_volume: Option<f32>,
+    /// Start with the meeting's microphone muted (`--mute`): the recording
+    /// gets silence in place of your microphone until `meeting unmute`
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mute: bool,
 }
 
 /// Meeting transcription configuration

@@ -46,6 +46,9 @@ Item {
   // Record that the recording-consent notice was read.
   function ackNotice() { root.enqueue("notice", ["meeting", "notice", "--ack"]) }
   function resume() { root.enqueue("resume", ["meeting", "resume"]) }
+  // Your microphone in the recording: silence in its place, or back.
+  function mute() { root.enqueue("mute", ["meeting", "mute"]) }
+  function unmute() { root.enqueue("unmute", ["meeting", "unmute"]) }
   function stop() { root.enqueue("stop", ["meeting", "stop"]) }
 
   function start(title) {

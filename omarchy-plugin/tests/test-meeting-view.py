@@ -11,7 +11,8 @@ records summons, so auto-open is observed without an Omarchy shell running.
 Scenarios:
   live        a meeting already running: hello backlog, new segments inserted
               by start time, speaker_renamed, chip rename and merge through
-              `meeting label`, pause, resume, stop through finalizing to Ended
+              `meeting label`, mute, pause, resume, unmute, stop through
+              finalizing to Ended
   reassign    a line's speaker opens the chooser; Escape closes it; picking a
               speaker runs `meeting reassign` and moves the line
   reassign-fails  a refused reassign is rolled back and its stderr shown
@@ -1059,7 +1060,8 @@ def check_calls(scenario, calls, runtime_notes=""):
             ["meeting", "label", MEETING_ID, "Remote 2", "Alice"],
             ["meeting", "label", MEETING_ID, "Remote 1", "Team"],
             ["meeting", "label", MEETING_ID, "Remote 2", "Team"],
-            ["meeting", "pause"], ["meeting", "resume"], ["meeting", "stop"],
+            ["meeting", "mute"], ["meeting", "pause"], ["meeting", "resume"], ["meeting", "unmute"],
+            ["meeting", "stop"],
         ], "meeting commands")
         expect(config, [], "config reads")
     elif scenario == "autoopen-off":

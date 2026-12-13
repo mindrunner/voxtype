@@ -12,8 +12,9 @@
 //!
 //! - Key order: `text, alt, class, tooltip` (then `model, device, backend,
 //!   model_upgrade, osd_frontend_active` when extended, then
-//!   `meeting_active, meeting_status[, meeting_id]` when extended *and*
-//!   meeting info is supplied). `model_upgrade` is
+//!   `meeting_active, meeting_status[, meeting_id][, meeting_mic_muted]`
+//!   when extended *and* meeting info is supplied; `meeting_mic_muted` is
+//!   only there, as `true`, while the microphone is muted by hand). `model_upgrade` is
 //!   the `voxtype::model_upgrade::UpgradeStatus` object, or `null` when there
 //!   is nothing to offer, no ONNX removal notice and nothing to clean up.
 //!   `osd_frontend_active` is `quickshell`, `gtk4`, `native` or `none`.
@@ -65,6 +66,9 @@ pub struct MeetingStatusInfo {
     /// `idle`, `recording`, `paused`, or `finalizing`.
     pub status: String,
     pub meeting_id: Option<String>,
+    /// Your microphone is muted by hand in the meeting (`voxtype meeting
+    /// mute`). Emitted as `"meeting_mic_muted": true` only while it is.
+    pub mic_muted: bool,
 }
 
 impl ExtendedStatusInfo {
@@ -362,6 +366,9 @@ pub fn format_state_json(
                 if let Some(ref id) = m.meeting_id {
                     out.push_str(&format!(r#", "meeting_id": {}"#, json_str(id)));
                 }
+                if m.mic_muted {
+                    out.push_str(r#", "meeting_mic_muted": true"#);
+                }
             }
             out.push('}');
             out
@@ -561,6 +568,7 @@ mod tests {
             active: true,
             status: "recording".to_string(),
             meeting_id: Some("abc-123".to_string()),
+            mic_muted: false,
         };
         assert_eq!(
             format_state_json("recording", &icons, Some(&ext), Some(&meeting)),
@@ -572,10 +580,21 @@ mod tests {
             active: false,
             status: "idle".to_string(),
             meeting_id: None,
+            mic_muted: false,
         };
         assert_eq!(
             format_state_json("idle", &icons, Some(&ext), Some(&no_meeting)),
             r#"{"text": "I", "alt": "idle", "class": "idle", "tooltip": "Voxtype ready - hold hotkey to record\nModel: base.en\nDevice: default\nBackend: CPU (AVX2)", "model": "base.en", "device": "default", "backend": "CPU (AVX2)", "model_upgrade": null, "osd_frontend_active": "gtk4", "meeting_active": false, "meeting_status": "idle"}"#,
+        );
+
+        // Muted by hand: one more key, last.
+        let muted = MeetingStatusInfo {
+            mic_muted: true,
+            ..meeting.clone()
+        };
+        assert_eq!(
+            format_state_json("recording", &icons, Some(&ext), Some(&muted)),
+            r#"{"text": "R", "alt": "recording", "class": "recording", "tooltip": "Recording...\nModel: base.en\nDevice: default\nBackend: CPU (AVX2)", "model": "base.en", "device": "default", "backend": "CPU (AVX2)", "model_upgrade": null, "osd_frontend_active": "gtk4", "meeting_active": true, "meeting_status": "recording", "meeting_id": "abc-123", "meeting_mic_muted": true}"#,
         );
 
         // Non-extended callers see no meeting fields at all, even if passed.

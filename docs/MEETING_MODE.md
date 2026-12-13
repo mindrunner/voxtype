@@ -268,6 +268,7 @@ voxtype meeting start --title "Planning" --url https://meet.example.com/abc-defg
 | `--announcement-file` | `VOXTYPE_MEETING_ANNOUNCEMENT_FILE` | Your own announcement clip for this meeting. |
 | `--announcement-voice` | `VOXTYPE_MEETING_ANNOUNCEMENT_VOICE` | The built-in announcement's voice for this meeting: `kokoro` or `jessica`. |
 | `--announcement-volume` | `VOXTYPE_MEETING_ANNOUNCEMENT_VOLUME` | How loud the call hears the announcement in this meeting, a linear gain from 0.0 to 1.0. |
+| `--mute` | | Start with your microphone muted in the recording, until `voxtype meeting unmute`. See [Muting Your Microphone in a Meeting](#muting-your-microphone-in-a-meeting). |
 
 A choice the meeting could not use is refused before anything starts, with the fix: an engine this binary was built without (with how to get a build that has it), a model that is not downloaded (with the download command), a model that belongs to a different engine than `--engine`, or a language the checkpoint does not take.
 
@@ -296,6 +297,17 @@ Pause temporarily stops recording without ending the meeting. Audio during the p
 
 This is useful for breaks, side conversations you do not want transcribed, or when switching contexts temporarily.
 
+### Muting Your Microphone
+
+```bash
+voxtype meeting mute
+voxtype meeting unmute
+voxtype meeting mute --toggle      # for a keybinding
+voxtype meeting start --mute       # start with your microphone muted
+```
+
+See [Muting Your Microphone in a Meeting](#muting-your-microphone-in-a-meeting).
+
 ### Checking Status
 
 ```bash
@@ -303,7 +315,7 @@ voxtype meeting status
 voxtype meeting status --json
 ```
 
-Shows whether a meeting is recording, paused, finalizing, or idle, along with the meeting ID if one is in progress, and where the [recording announcement](#announcing-the-recording) got to when the meeting announces. The transcript keeps updating while a meeting is in progress, so `voxtype meeting show latest` is accurate mid-meeting too, not just after `stop`.
+Shows whether a meeting is recording, paused, finalizing, or idle, along with the meeting ID if one is in progress, whether your microphone is muted (`Microphone: muted`, and `"mic_muted"` in `--json`), and where the [recording announcement](#announcing-the-recording) got to when the meeting announces. The transcript keeps updating while a meeting is in progress, so `voxtype meeting show latest` is accurate mid-meeting too, not just after `stop`.
 
 The daemon acts on meeting commands between audio chunks, so while it is transcribing a chunk a request can take a few seconds to land. Until it does, status reports the request itself: `starting`, `pausing`, `resuming` or `stopping`. A second `voxtype meeting start` is refused as soon as the first one is issued, not only once that meeting is recording.
 
@@ -313,7 +325,7 @@ The daemon acts on meeting commands between audio chunks, so while it is transcr
 
 The meeting view follows a meeting as it happens and stays useful after it. It runs in two places with one implementation: the Voxtype plugin in the Omarchy shell, and voxtype's standalone Quickshell shell (`voxtype setup quickshell`, then `qs -p ~/.local/share/voxtype/quickshell`). When both are running, as on Omarchy with the Quickshell OSD, the plugin shows the view and the standalone shell leaves meetings to it, so you only ever see one. If omarchy-shell stops, the standalone shell takes over within about ten seconds. It opens by itself when a meeting starts, whether from `voxtype meeting start`, the detection prompt's **Record** button, or the tray, and sits at the right edge of the screen without taking keyboard focus from your call.
 
-The header shows the meeting title (click it to rename the meeting: Enter saves with `voxtype meeting title`, Escape cancels; a rename made elsewhere, or a title taken from the calendar after the start, shows up at once; renaming a finished meeting to a two-person title such as "Pete <> Chad" shows the names on its lines right away), how long it has been running, and whether it is recording, paused or finalizing, with **Pause**/**Resume** and **Stop**. While it records, two small meters beside "Listening…" show your microphone (**You**) and, when the meeting records the call, the other side (**Call**), so a muted mic or a silent call shows up before the first chunk is transcribed. They empty while paused. Below it are four tabs:
+The header shows the meeting title (click it to rename the meeting: Enter saves with `voxtype meeting title`, Escape cancels; a rename made elsewhere, or a title taken from the calendar after the start, shows up at once; renaming a finished meeting to a two-person title such as "Pete <> Chad" shows the names on its lines right away), how long it has been running, and whether it is recording, paused or finalizing, with **Mute mic**/**Unmute mic** (see [Muting Your Microphone in a Meeting](#muting-your-microphone-in-a-meeting)), **Pause**/**Resume** and **Stop**. While it records, two small meters beside "Listening…" show your microphone (**You**) and, when the meeting records the call, the other side (**Call**), so a muted mic or a silent call shows up before the first chunk is transcribed. They empty while paused. Below it are four tabs:
 
 - **Transcript**: one line per utterance with its timestamp and speaker, in the order it was spoken. It scrolls to each new line unless you have scrolled up; **Jump to latest** takes you back.
   - A chip for each speaker. Click one to name the speaker, which runs `voxtype meeting label` for you. Give two speakers the same name and they become one chip.
@@ -378,7 +390,7 @@ voxtype config set meeting.show_view_on_start false
 
 On GNOME, KDE Plasma, Sway, X11 and other desktops without Quickshell, the meeting opens in an ordinary window, `voxtype-meetings-gtk4`, which you can move, resize and alt-tab to like any other. It opens by itself when a meeting starts (`show_view_on_start`, as above), and `voxtype meeting view` opens it or brings it forward. It shows the meeting as the Quickshell view's Transcript tab does:
 
-- the state, title and elapsed time, with **Pause**/**Resume** and **Stop** (which asks first) in the title bar, and a level meter for your microphone and the call while the daemon sends levels;
+- the state, title and elapsed time, with **Mute mic**/**Unmute mic**, **Pause**/**Resume** and **Stop** (which asks first) in the title bar, and a level meter for your microphone and the call while the daemon sends levels;
 - the transcript, one colored line per utterance in the order it was spoken, following new lines until you scroll up (**Follow new lines** goes back). A corrected line is marked "(edited)", a moved line says who the diarizer gave it to ("(was Remote 1)"), highlighted lines are tinted, notes sit under their lines, deleted lines disappear, and while the meeting's audio plays (`voxtype meeting play`) the line being heard has a ▶;
 - a button per speaker that renames them (`voxtype meeting label`, once for each speaker merged under that name); **Move line to…** and **Note on line…** for the selected line; your **Notes** with **Save notes**; an **Ask** box whose answer streams in under it; and the **Summary** once it is written;
 - with no meeting running, **Start meeting** with an optional title, and your recent meetings. **Meetings** in the title bar goes back to that list.
@@ -425,6 +437,7 @@ voxtype meeting watch
 | Key | Action |
 |-----|--------|
 | `p` | Pause or resume |
+| `m` | Mute or unmute your microphone in the recording (`meeting mute`, `meeting unmute`); the header says "mic muted" while it is |
 | `s` | Stop (asks first) |
 | `r` | Move the selected line to another speaker: pick one, or "New speaker…" and type a name (`meeting reassign`) |
 | `n` | Add a note to the selected line (`meeting annotate`) |
@@ -787,6 +800,7 @@ voxtype meeting watch
 | Key | Action |
 |-----|--------|
 | `p` | Pause or resume |
+| `m` | Mute or unmute your microphone in the recording (`meeting mute`, `meeting unmute`); the header says "mic muted" while it is |
 | `s` | Stop (asks first) |
 | `l` | Name a speaker: pick one, type the name (`meeting label`, once for each speaker merged under that name) |
 | `r` | Move the selected line to another speaker: pick one, or "New speaker…" and type a name (`meeting reassign`) |
@@ -1374,6 +1388,23 @@ dictation_mute_tail_ms = 500    # how long the silence lasts after dictation sto
 ```
 
 Set `mute_while_dictating = false` to keep the microphone in the meeting while you dictate. See [`mute_while_dictating`](CONFIGURATION.md#mute_while_dictating).
+
+### Muting Your Microphone in a Meeting
+
+When you are muted in the call, you may not want your microphone in the recording either: side remarks to someone in the room, typing, a cough. Mute it in the meeting:
+
+```bash
+voxtype meeting mute               # the meeting records silence in place of your microphone
+voxtype meeting unmute             # and your microphone again
+voxtype meeting mute --toggle      # one command for a keybinding
+voxtype meeting start --mute       # start the meeting muted
+```
+
+The meeting views have the same switch: **Mute mic** in the Quickshell view's header and in the GTK4 window's title bar (it reads **Unmute mic** while muted), and `m` in `voxtype meeting watch`.
+
+While muted, the meeting gets silence in place of your microphone, exactly as while you dictate, and the meeting view's microphone meter stays flat. The other side of the call is recorded as before, and the tracks keep their length, so the transcript's times stay right. This mutes only voxtype's recording: the call app still hears you unless you mute there too.
+
+The mute lasts until you unmute or the meeting ends; pausing and resuming keep it. It works with `mute_while_dictating` on or off, and unmuting has no tail. `voxtype meeting status` shows `Microphone: muted` while it is on. A mute with no meeting running is refused ("No meeting in progress"); one sent while a meeting is starting applies once it records.
 
 ### Diarization Settings
 
